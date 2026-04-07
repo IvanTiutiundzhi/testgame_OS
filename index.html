@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TestGame OS - Web Version</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a1a;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: sans-serif;
+    color: #ccc;
+  }
+  #wrapper {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  canvas {
+    border: 2px solid #444;
+    cursor: default;
+    image-rendering: auto;
+  }
+  #status {
+    font-size: 14px;
+    color: #888;
+  }
+  #controls {
+    font-size: 13px;
+    color: #666;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div id="wrapper">
+  <canvas id="game" width="580" height="500"></canvas>
+  <div id="status">Loading...</div>
+  <div id="controls">
+    <strong>Controls:</strong> SPACE = Pause | G = Toggle Grid | Click text field to type
+  </div>
+</div>
+
+<script>
+(function() {
+  "use strict";
+
+  // ── Constants ──
+  const SCREEN_W = 580;
+  const SCREEN_H = 500;
+  const GRID_SIZE = 20;
+  const GRID_ROWS = 30;
+  const GRID_COLS = 30;
+  const FPS = 30;
+  const FRAME_MS = 1000 / FPS;
+
+  // ── Canvas setup ──
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  const statusEl = document.getElementById("status");
+
+  // ── Image loader ──
+  const imageSources = {
+    wood2: "images/wood2.png",
+    x: "images/x.png",
+    toggle1: "images/toggle1.png",
+    toggle2: "images/toggle2.png",
+    clock: "images/clock.png",
+    secondHand: "images/secondHand.png",
+    explosion1: "images/explosion1.png",
+  };
+  const images = {};
+  let imagesLoaded = 0;
+  const imageCount = Object.keys(imageSources).length;
+
+  function loadImages(callback) {
+    for (const [key, src] of Object.entries(imageSources)) {
+      const img = new Image();
+      img.onload = function() {
+        images[key] = img;
+        imagesLoaded++;
+        statusEl.textContent = "Loading images... " + imagesLoaded + "/" + imageCount;
+        if (imagesLoaded === imageCount) callback();
+      };
+      img.onerror = function() {
+        // Create a placeholder for missing images
+        const c = document.createElement("canvas");
+        c.width = 64; c.height = 64;
+        const cx = c.getContext("2d");
+        cx.fillStyle = "#ff00ff";
+        cx.fillRect(0, 0, 64, 64);
+        cx.fillStyle = "#000";
+        cx.font = "10px sans-serif";
+        cx.fillText(key, 4, 34);
+        images[key] = c;
+        imagesLoaded++;
+        if (imagesLoaded === imageCount) callback();
+      };
+      img.src = src;
+    }
+  }
+
+  // ── Utility: draw tiled background ──
+  function drawBackground() {
+    const tile = images.wood2;
+    const tw = tile.width || tile.naturalWidth || 64;
+    const th = tile.height || tile.naturalHeight || 64;
+    const cols = Math.ceil(SCREEN_W / tw) + 1;
+    const rows = Math.ceil(SCREEN_H / th) + 1;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        ctx.drawImage(tile, c * tw, r * th);
+      }
+    }
+  }
+
+  // ── Utility: draw grid ──
+  function drawGrid() {
+    ctx.strokeStyle = "rgba(50,50,50,0.8)";
+    ctx.lineWidth = 1;
+    for (let y = 0; y <= GRID_ROWS; y++) {
+      const py = y * GRID_SIZE - 1;
+      ctx.beginPath();
+      ctx.moveTo(0, py);
+      ctx.lineTo(SCREEN_W, py);
+      ctx.stroke();
+    }
+    for (let x = 0; x <= GRID_COLS; x++) {
+      const px = x * GRID_SIZE - 1;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, SCREEN_H);
+      ctx.stroke();
+    }
+  }
+
+  // ── Game state ──
+  let paused = false;
+  let showGrid = false;
+
+  // ── MessageBoard ──
+  const mboard = {
+    x: 120, y: 120, w: 125, h: 30,
+    border: 4,
+    bgColor: "rgb(50,20,0)",
+    borderColor: "black",
+    text: "This is a test.",
+    fontColor: "yellow",
+    font: "18px 'Comic Sans MS', cursive, sans-serif",
+    padding: 5,
+    visible: true,
+    draw() {
+      if (!this.visible) return;
+      // Border
+      ctx.fillStyle = this.borderColor;
+      ctx.fillRect(this.x, this.y, this.w, this.h);
+      // Background
+      ctx.fillStyle = this.bgColor;
+      ctx.fillRect(
+        this.x + this.border, this.y + this.border,
+        this.w - this.border * 2, this.h - this.border * 2
+      );
+      // Text
+      ctx.fillStyle = this.fontColor;
+      ctx.font = this.font;
+      ctx.textBaseline = "top";
+      ctx.fillText(this.text, this.x + this.border + this.padding, this.y + this.border + this.padding);
+    }
+  };
+
+  // ── Close Button (X) ──
+  const closeBtn = {
+    x: 125, y: 105,
+    w: 0, h: 0,
+    draw() {
+      if (!mboard.visible) return;
+      const img = images.x;
+      this.w = img.width || 32;
+      this.h = img.height || 32;
+      ctx.drawImage(img, this.x, this.y);
+    },
+    click(mx, my) {
+      if (!mboard.visible) return;
+      if (mx > this.x && mx < this.x + this.w && my > this.y && my < this.y + this.h) {
+        mboard.visible = false;
+      }
+    }
+  };
+
+  // ── Toggle Button ──
+  const toggleBtn = {
+    x: 250, y: 250,
+    toggle: 0,
+    w: 0, h: 0,
+    text: "Toggle",
+    textColor: "white",
+    font: "25px 'Times New Roman', serif",
+    draw() {
+      const img = this.toggle === 0 ? images.toggle1 : images.toggle2;
+      this.w = img.width || 64;
+      this.h = img.height || 64;
+      ctx.drawImage(img, this.x, this.y);
+      // Draw text overlay only on state 0
+      if (this.toggle === 0) {
+        ctx.fillStyle = this.textColor;
+        ctx.font = this.font;
+        ctx.textBaseline = "middle";
+        ctx.textAlign = "center";
+        ctx.fillText(this.text, this.x + this.w / 2, this.y + this.h / 2);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+      }
+    },
+    click(mx, my) {
+      if (mx > this.x && mx < this.x + this.w && my > this.y && my < this.y + this.h) {
+        this.toggle = this.toggle ? 0 : 1;
+        // Update dimensions for new image
+        const img = this.toggle === 0 ? images.toggle1 : images.toggle2;
+        this.w = img.width || 64;
+        this.h = img.height || 64;
+      }
+    }
+  };
+
+  // ── Clock Image ──
+  const clockImg = {
+    x: 430, y: 0,
+    draw() {
+      ctx.drawImage(images.clock, this.x, this.y);
+    }
+  };
+
+  // ── Second Hand (Spinner) ──
+  const hand = {
+    x: 505, y: 15,
+    count: 0,
+    angleDeg: 0,
+    draw() {
+      // Smooth rotation: 360 degrees per second at 30 FPS → 12 degrees per frame
+      this.angleDeg = (this.angleDeg + 12) % 360;
+      const img = images.secondHand;
+      const w = img.width || 16;
+      const h = img.height || 16;
+      ctx.save();
+      ctx.translate(this.x, this.y);
+      ctx.rotate(this.angleDeg * Math.PI / 180);
+      ctx.drawImage(img, -w / 2, 0);
+      ctx.restore();
+    }
+  };
+
+  // ── Text Entry ──
+  const textEntry = {
+    x: 0, y: SCREEN_H - 50,
+    w: SCREEN_W, h: 50,
+    text: "",
+    clicked: false,
+    font: "25px 'Times New Roman', serif",
+    maxTextWidth: SCREEN_W - 10,
+    draw() {
+      // Background
+      ctx.fillStyle = this.clicked ? "#ffffff" : "#e8e8e8";
+      ctx.fillRect(this.x, this.y, this.w, this.h);
+      // Border when active
+      if (this.clicked) {
+        ctx.strokeStyle = "#0066cc";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(this.x, this.y, this.w, this.h);
+      }
+      // Text
+      ctx.fillStyle = "black";
+      ctx.font = this.font;
+      ctx.textBaseline = "top";
+      ctx.fillText(this.text, this.x + 4, this.y + 4);
+      // Blinking cursor
+      if (this.clicked && Math.floor(Date.now() / 500) % 2 === 0) {
+        const tw = ctx.measureText(this.text).width;
+        ctx.fillRect(this.x + 4 + tw, this.y + 4, 2, 28);
+      }
+    },
+    click(mx, my) {
+      this.clicked = mx > this.x && mx < this.x + this.w && my > this.y && my < this.y + this.h;
+    },
+    keydown(e) {
+      if (!this.clicked) return false;
+      if (e.key === "Backspace") {
+        this.text = this.text.slice(0, -1);
+        return true;
+      }
+      if (e.key === "Tab") {
+        this.text += "    ";
+        return true;
+      }
+      if (e.key.length === 1) {
+        // Check if text fits
+        ctx.font = this.font;
+        if (ctx.measureText(this.text + e.key).width < this.maxTextWidth) {
+          this.text += e.key;
+        }
+        return true;
+      }
+      return false;
+    }
+  };
+
+  // ── Moving Rectangle ──
+  const movingRect = {
+    x: SCREEN_W / 2, y: 0,
+    w: 20, h: 20,
+    sx: 0, sy: 5,
+    color: "rgb(255,0,0)",
+    draw() {
+      // Bounce
+      if (this.x + this.w > SCREEN_W || this.x < 0) this.sx *= -1;
+      if (this.y + this.h > SCREEN_H || this.y < 0) this.sy *= -1;
+      this.x += this.sx;
+      this.y += this.sy;
+      ctx.fillStyle = this.color;
+      ctx.fillRect(this.x, this.y, this.w, this.h);
+    }
+  };
+
+  // ── Moving Image ──
+  const movingImgObj = {
+    x: 0, y: SCREEN_H * 3 / 4,
+    sx: 5, sy: 0,
+    gravity: 1,
+    w: 0, h: 0,
+    draw() {
+      const img = images.toggle1;
+      this.w = img.width || 64;
+      this.h = img.height || 64;
+      // Bounce
+      if (this.x + this.w > SCREEN_W || this.x < 0) this.sx *= -1;
+      if (this.y + this.h > SCREEN_H || this.y < 0) this.sy *= -1;
+      this.x += this.sx;
+      this.y += this.sy;
+      ctx.drawImage(img, this.x, this.y);
+    }
+  };
+
+  // ── Circle ──
+  const circle = {
+    x: 25, y: 25,
+    radius: 25,
+    color: "black",
+    draw() {
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      ctx.fillStyle = this.color;
+      ctx.fill();
+    }
+  };
+
+  // ── Input handlers ──
+  canvas.addEventListener("mousedown", function(e) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = SCREEN_W / rect.width;
+    const scaleY = SCREEN_H / rect.height;
+    const mx = (e.clientX - rect.left) * scaleX;
+    const my = (e.clientY - rect.top) * scaleY;
+
+    closeBtn.click(mx, my);
+    toggleBtn.click(mx, my);
+    textEntry.click(mx, my);
+  });
+
+  document.addEventListener("keydown", function(e) {
+    // If text entry is active, route keyboard there first
+    if (textEntry.clicked) {
+      if (textEntry.keydown(e)) {
+        e.preventDefault();
+        return;
+      }
+    }
+
+    if (e.key === " ") {
+      e.preventDefault();
+      paused = !paused;
+      statusEl.textContent = paused ? "PAUSED (press SPACE to resume)" : "Running";
+    } else if (e.key === "g" || e.key === "G") {
+      showGrid = !showGrid;
+    }
+  });
+
+  // Prevent canvas from scrolling on space
+  canvas.setAttribute("tabindex", "0");
+
+  // ── Main game loop ──
+  let lastTime = 0;
+
+  function gameLoop(timestamp) {
+    requestAnimationFrame(gameLoop);
+
+    const delta = timestamp - lastTime;
+    // Cap at ~30 FPS
+    if (delta < FRAME_MS) return;
+    lastTime = timestamp - (delta % FRAME_MS);
+
+    // Skip huge jumps (tab was inactive)
+    if (delta > 100 && lastTime > 0) return;
+
+    if (paused) return;
+
+    // ── Draw everything ──
+    drawBackground();
+
+    if (showGrid) drawGrid();
+
+    // Draw message board
+    mboard.draw();
+
+    // Draw world objects
+    closeBtn.draw();
+    toggleBtn.draw();
+    clockImg.draw();
+    hand.draw();
+    textEntry.draw();
+    movingRect.draw();
+    movingImgObj.draw();
+    circle.draw();
+  }
+
+  // ── Start ──
+  loadImages(function() {
+    statusEl.textContent = "Running";
+
+    // Set close button position based on loaded X image
+    closeBtn.w = images.x.width || 32;
+    closeBtn.h = images.x.height || 32;
+
+    requestAnimationFrame(gameLoop);
+  });
+
+})();
+</script>
+</body>
+</html>
