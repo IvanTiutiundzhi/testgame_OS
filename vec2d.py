@@ -52,8 +52,8 @@ class vec2d(object):
         else:
             return True
  
-    def __nonzero__(self):
-        return self.x or self.y
+    def __bool__(self):
+        return bool(self.x or self.y)
  
     # Generic operator handlers
     def _o2(self, other, f):
@@ -160,11 +160,11 @@ class vec2d(object):
  
     # Division
     def __div__(self, other):
-        return self._o2(other, operator.div)
+        return self._o2(other, operator.truediv)
     def __rdiv__(self, other):
-        return self._r_o2(other, operator.div)
+        return self._r_o2(other, operator.truediv)
     def __idiv__(self, other):
-        return self._io(other, operator.div)
+        return self._io(other, operator.truediv)
  
     def __floordiv__(self, other):
         return self._o2(other, operator.floordiv)
